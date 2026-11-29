@@ -28,7 +28,35 @@ def read(p):
         return f.read()
 
 
+SITE_LD = [
+    {"@context": "https://schema.org", "@type": "WebSite", "name": "Morocco Adventures Tour",
+     "alternateName": ["Morocco Adventures", "moroccoadventurestour.com"], "url": "https://www.moroccoadventurestour.com/"},
+    {"@context": "https://schema.org", "@type": "TravelAgency", "name": "Morocco Adventures Tour",
+     "url": "https://www.moroccoadventurestour.com/", "logo": "https://www.moroccoadventurestour.com/images/logo-square.png",
+     "image": "https://www.moroccoadventurestour.com/images/og-image.jpg", "telephone": "+212678237982",
+     "email": "contact.moroccoadventurestour@gmail.com",
+     "address": {"@type": "PostalAddress", "addressLocality": "Merzouga", "addressCountry": "MA"},
+     "areaServed": "Morocco", "sameAs": ["https://www.instagram.com/moroccoadventures_tour/"]},
+]
+
+
+def head_fixes(p, s):
+    """Square favicons for Google + site name schema on the home page."""
+    s = re.sub(r'\n[ \t]*<link rel="icon" href="images/logo\.png">', '', s)
+    if 'favicon-96.png' not in s:
+        s = s.replace('<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">',
+                      '<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">\n'
+                      '  <link rel="icon" type="image/png" sizes="96x96" href="favicon-96.png">\n'
+                      '  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">', 1)
+    if p == 'index.html' and '"WebSite"' not in s:
+        tags = ''.join('  <script type="application/ld+json">' + json.dumps(x, ensure_ascii=False) + '</script>\n' for x in SITE_LD)
+        s = s.replace('</head>', tags + '</head>', 1)
+    return s
+
+
 def write(p, s):
+    if p.endswith('.html'):
+        s = head_fixes(os.path.basename(p), s)
     if p.endswith(('.html', '.js')) and 'apply_photos' in globals():
         s = apply_photos(s)
     old = read(p) if os.path.exists(p) else None
