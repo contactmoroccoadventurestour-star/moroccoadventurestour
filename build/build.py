@@ -40,6 +40,29 @@ SITE_LD = [
 ]
 
 
+GA_ID = 'G-PQD37HYJD2'   # Google Analytics 4
+GA_TAG = '''  <!-- Google Analytics -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id={ID}"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', '{ID}');
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a[href*="wa.me"], a[href^="tel:"], a[href^="mailto:"]');
+      if (!a) return;
+      var h = a.getAttribute('href');
+      gtag('event', h.indexOf('wa.me') > -1 ? 'whatsapp_click' : (h.indexOf('tel:') === 0 ? 'phone_click' : 'email_click'), { link_url: h, page_path: location.pathname });
+    }, true);
+    new MutationObserver(function (ms) {
+      ms.forEach(function (m) { m.addedNodes.forEach(function (n) {
+        if (n.classList && n.classList.contains('fs-ok')) gtag('event', 'generate_lead', { page_path: location.pathname });
+      }); });
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  </script>
+'''
+
+
 def head_fixes(p, s):
     """Square favicons for Google + site name schema on the home page."""
     s = re.sub(r'\n[ \t]*<link rel="icon" href="images/logo\.png">', '', s)
@@ -48,6 +71,8 @@ def head_fixes(p, s):
                       '<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">\n'
                       '  <link rel="icon" type="image/png" sizes="96x96" href="favicon-96.png">\n'
                       '  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">', 1)
+    if GA_ID and GA_ID not in s:
+        s = s.replace('</head>', GA_TAG.replace('{ID}', GA_ID) + '</head>', 1)
     if p == 'index.html' and '"WebSite"' not in s:
         tags = ''.join('  <script type="application/ld+json">' + json.dumps(x, ensure_ascii=False) + '</script>\n' for x in SITE_LD)
         s = s.replace('</head>', tags + '</head>', 1)
