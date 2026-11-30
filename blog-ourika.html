@@ -26,6 +26,25 @@
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "A perfect day in the Ourika Valley from Marrakech", "description": "Berber villages, waterfalls, riverside lunches and mint tea — everything you need to know about the most popular day trip from Marrakech.", "image": "https://www.moroccoadventurestour.com/images/blog-ourika.jpg?v=51b38ca5", "inLanguage": "en", "author": {"@type": "Organization", "name": "Morocco Adventures Tour"}, "publisher": {"@type": "Organization", "name": "Morocco Adventures Tour", "logo": {"@type": "ImageObject", "url": "https://www.moroccoadventurestour.com/images/logo.png"}}}</script>
+  <!-- Google Analytics -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-PQD37HYJD2"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-PQD37HYJD2');
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a[href*="wa.me"], a[href^="tel:"], a[href^="mailto:"]');
+      if (!a) return;
+      var h = a.getAttribute('href');
+      gtag('event', h.indexOf('wa.me') > -1 ? 'whatsapp_click' : (h.indexOf('tel:') === 0 ? 'phone_click' : 'email_click'), { link_url: h, page_path: location.pathname });
+    }, true);
+    new MutationObserver(function (ms) {
+      ms.forEach(function (m) { m.addedNodes.forEach(function (n) {
+        if (n.classList && n.classList.contains('fs-ok')) gtag('event', 'generate_lead', { page_path: location.pathname });
+      }); });
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  </script>
 </head>
 <body>
 
