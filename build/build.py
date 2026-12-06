@@ -73,7 +73,7 @@ def head_fixes(p, s):
                       '  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">', 1)
     if GA_ID and GA_ID not in s:
         s = s.replace('</head>', GA_TAG.replace('{ID}', GA_ID) + '</head>', 1)
-    if p == 'index.html' and '"WebSite"' not in s:
+    if p == 'index.html' and '"WebSite"' not in s:   # site name schema only on the English home page
         tags = ''.join('  <script type="application/ld+json">' + json.dumps(x, ensure_ascii=False) + '</script>\n' for x in SITE_LD)
         s = s.replace('</head>', tags + '</head>', 1)
     return s
@@ -81,7 +81,7 @@ def head_fixes(p, s):
 
 def write(p, s):
     if p.endswith('.html'):
-        s = head_fixes(os.path.basename(p), s)
+        s = head_fixes(p.replace(os.sep, '/'), s)
     if p.endswith(('.html', '.js')) and 'apply_photos' in globals():
         s = apply_photos(s)
     old = read(p) if os.path.exists(p) else None
@@ -243,6 +243,7 @@ import hashlib
 PHOTO_KEYS = load_json('build/photo-keys.json') if os.path.exists('build/photo-keys.json') else {}
 PHOTOS = load_json('content/photos.json') if os.path.exists('content/photos.json') else {}
 PHOTO_MAP = {}   # original path -> (new path with ?v=, new thumb with ?v=)
+PHOTO_OLD = []   # (slot, photo shown before, new path with ?v=, new thumb with ?v=)
 
 
 def _file_version(p):
@@ -253,6 +254,7 @@ def _file_version(p):
 def setup_photos(state):
     applied = state.setdefault('photo_versions', {})   # version of the photo currently on the site
     first = state.setdefault('photo_first', {})         # version of the original photo (never changed)
+    history = state.setdefault('photo_history', {})     # every photo a slot has shown, so a 2nd change or a revert works
     for g, items in PHOTO_KEYS.items():
         for key, info in items.items():
             orig = info['original']
@@ -262,10 +264,16 @@ def setup_photos(state):
                     print('  ! photo not found, keeping the old one:', new)
                 continue
             ver = _file_version(new)
+            hist = history.setdefault(key, [])
+            olds = [x for x in hist if x not in (new, orig)]
             if new == orig and key not in first:
                 first[key] = ver
             if new == orig and ver == first.get(key):
                 applied[key] = ver
+                th0 = 'images/thumbs/' + os.path.basename(orig)
+                for x in olds:                             # back to the original photo
+                    PHOTO_OLD.append((key, x, orig, th0 if os.path.exists(th0) else orig))
+                history[key] = []
                 continue                                   # unchanged: keep the original links
             if applied.get(key) != ver:
                 t = 'images/thumbs/' + os.path.basename(new)
@@ -278,6 +286,14 @@ def setup_photos(state):
             applied[key] = ver
             th = 'images/thumbs/' + os.path.basename(new)
             PHOTO_MAP[orig] = (f'{new}?v={ver}', f'{th}?v={ver}' if os.path.exists(th) else f'{new}?v={ver}')
+            for x in olds:
+                PHOTO_OLD.append((key, x) + PHOTO_MAP[orig])
+            if new not in hist:
+                hist.append(new)
+    # a path shown by another slot right now is never taken over
+    in_use = {img_path(((PHOTOS.get(g) or {}).get(k)) or i['original']) for g, it in PHOTO_KEYS.items() for k, i in it.items()}
+    in_use |= {i['original'] for it in PHOTO_KEYS.values() for i in it.values()}
+    PHOTO_OLD[:] = [o for o in PHOTO_OLD if o[1] not in in_use]
     # blog photos always carry ?v=, so a replaced photo shows at once
     bv = state.setdefault('blog_versions', {})
     for p in POSTS:
@@ -294,11 +310,18 @@ def setup_photos(state):
         PHOTO_MAP[img] = (f'{img}?v={ver}', f'{th}?v={ver}' if os.path.exists(th) else f'{img}?v={ver}')
 
 
+def _swap_photo(s, old, new, new_th):
+    base = os.path.basename(old)
+    s = re.sub(r'images/thumbs/' + re.escape(base) + r'(?:\?v=[0-9a-f]+)?(?![\w.-])', lambda m: new_th, s)
+    s = re.sub(r'(?<![\w.-])' + re.escape(old) + r'(?:\?v=[0-9a-f]+)?(?![\w.-])', lambda m: new, s)
+    return s
+
+
 def apply_photos(s):
+    for key, old, new, new_th in PHOTO_OLD:
+        s = _swap_photo(s, old, new, new_th)
     for orig, (new, new_th) in PHOTO_MAP.items():
-        base = os.path.basename(orig)
-        s = re.sub(r'images/thumbs/' + re.escape(base) + r'(?:\?v=[0-9a-f]+)?(?![\w.-])', lambda m: new_th, s)
-        s = re.sub(r'(?<![\w.-])' + re.escape(orig) + r'(?:\?v=[0-9a-f]+)?(?![\w.-])', lambda m: new, s)
+        s = _swap_photo(s, orig, new, new_th)
     return s
 
 
@@ -916,14 +939,282 @@ def build_sitemap():
     pages = sorted(f for f in glob.glob('*.html') if f not in ('404.html',) and not f.startswith('google'))
     rows = []
     for f in pages:
-        u = site_url() + '/' + ('' if f == 'index.html' else f)
         pr = '1.0' if f == 'index.html' else ('0.8' if f.startswith(('tour', 'day', 'special', 'activities', 'agafay')) else '0.6')
-        rows.append(f'  <url><loc>{u}</loc><priority>{pr}</priority></url>')
-    write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + '\n'.join(rows) + '\n</urlset>\n')
+        alts = ''.join(f'<xhtml:link rel="alternate" hreflang="{l}" href="{page_url(f, l)}"/>' for l in L3) + \
+            f'<xhtml:link rel="alternate" hreflang="x-default" href="{page_url(f, "en")}"/>'
+        for lang in L3:
+            if lang != 'en' and not os.path.exists(os.path.join(lang, f)):
+                continue
+            rows.append(f'  <url><loc>{page_url(f, lang)}</loc><priority>{pr}</priority>{alts}</url>')
+    write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+          'xmlns:xhtml="http://www.w3.org/1999/xhtml">\n' + '\n'.join(rows) + '\n</urlset>\n')
     if os.path.exists('robots.txt'):
         r = read('robots.txt')
         r = re.sub(r'(?im)^#?\s*Sitemap:.*$', f'Sitemap: {site_url()}/sitemap.xml', r)
         write('robots.txt', r)
+
+
+# ------------------------------------------------------------------ Spanish and Italian pages (/es/, /it/)
+# Every English page in the root gets a translated copy in es/ and it/, made from the
+# translations in script.js (data-i18n) and from the texts written in Pages CMS (data-t).
+# Google gets a real page per language, with hreflang links between the three versions.
+LANGS_EXTRA = ('es', 'it')
+HOME_META = {
+    'es': ('Morocco Adventures Tour | Tours por el desierto y viajes privados en Marruecos',
+           'Morocco Adventures Tour – tours privados por todo Marruecos: ciudades imperiales, Atlas, desierto del Sahara '
+           'y costa. Excursiones, aventuras en el desierto y viajes a medida con un equipo local.'),
+    'it': ('Morocco Adventures Tour | Tour nel deserto e viaggi privati in Marocco',
+           'Morocco Adventures Tour – tour privati in tutto il Marocco: città imperiali, Atlante, deserto del Sahara '
+           'e costa. Escursioni, avventure nel deserto e viaggi su misura con un team locale.'),
+}
+OG_LOCALE = {'en': 'en_GB', 'es': 'es_ES', 'it': 'it_IT'}
+VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'}
+
+
+def load_translations(path='script.js'):
+    """Read the translations object of script.js (same result as the browser: last key wins)."""
+    s = read(path)
+    a = s.index('const translations = {')
+    b = s.index('\n};', a)
+    block = s[a:b]
+    starts = [(m.group(1), m.end()) for m in re.finditer(r'\n  (en|es|it): \{', block)]
+    pair = re.compile(r'''(?:"([A-Za-z_][\w-]*)"|\b([A-Za-z_]\w*))\s*:\s*"((?:[^"\\]|\\.)*)"''')
+    out = {}
+    for i, (lang, st) in enumerate(starts):
+        en = starts[i + 1][1] if i + 1 < len(starts) else len(block)
+        d = out.setdefault(lang, {})
+        for m in pair.finditer(block, st, en):
+            d[m.group(1) or m.group(2)] = json.loads('"' + m.group(3) + '"')
+    return out
+
+
+from html.parser import HTMLParser
+
+
+class _Locate(HTMLParser):
+    """Finds the elements that carry data-i18n / data-t / data-i18n-ph, with exact character positions."""
+    def __init__(self, src):
+        super().__init__(convert_charrefs=False)
+        self.src = src
+        self.line_at = [0]
+        for m in re.finditer('\n', src):
+            self.line_at.append(m.end())
+        self.stack, self.inner, self.ph, self.blocks = [], [], [], []
+
+    def _pos(self):
+        ln, col = self.getpos()
+        return self.line_at[ln - 1] + col
+
+    def handle_starttag(self, tag, attrs):
+        pos = self._pos()
+        raw = self.get_starttag_text()
+        a = dict(attrs)
+        if 'data-i18n-ph' in a:
+            self.ph.append((pos, pos + len(raw), raw, a['data-i18n-ph']))
+        if tag not in VOID:
+            self.stack.append((tag, pos + len(raw), a, pos))
+
+    def handle_startendtag(self, tag, attrs):
+        pos = self._pos()
+        raw = self.get_starttag_text()
+        a = dict(attrs)
+        if 'data-i18n-ph' in a:
+            self.ph.append((pos, pos + len(raw), raw, a['data-i18n-ph']))
+
+    def handle_endtag(self, tag):
+        pos = self._pos()
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                t, start, a, outer = self.stack[i]
+                del self.stack[i:]
+                if 'data-i18n' in a or 'data-t' in a:
+                    self.inner.append((start, pos, a))
+                m = re.search(r'(?:^|\s)lg-(en|es|it)(?:\s|$)', a.get('class') or '')
+                if m:
+                    close = self.src.find('>', pos)
+                    self.blocks.append((outer, close + 1, m.group(1)))
+                return
+
+
+def translate_html(s, lang, dic):
+    """Do in Python what setLanguage() and applyCmsTexts() do in the browser."""
+    p = _Locate(s)
+    p.feed(s)
+    p.close()
+    edits = []
+    for start, end, a in sorted(p.inner, key=lambda x: (x[0], -x[1])):
+        val = None
+        if 'data-t' in a:
+            try:
+                o = json.loads(html.unescape(a['data-t']))
+                val = o.get(lang) or o.get('en')
+            except Exception:
+                val = None
+        if val is None and a.get('data-i18n') and dic.get(a['data-i18n']):
+            val = dic[a['data-i18n']]
+        if 'data-t' in a and a.get('data-i18n') and dic.get(a['data-i18n']) and not val:
+            val = dic[a['data-i18n']]
+        if val:
+            edits.append((start, end, html.escape(val, quote=False)))
+    for start, end, raw, key in p.ph:
+        if dic.get(key):
+            v = html.escape(dic[key], quote=True)
+            new = re.sub(r'placeholder="[^"]*"', 'placeholder="' + v + '"', raw) if 'placeholder="' in raw \
+                else raw[:-1].rstrip('/').rstrip() + ' placeholder="' + v + '"' + ('/>' if raw.endswith('/>') else '>')
+            edits.append((start, end, new))
+    for start, end, blang in p.blocks:   # texts written three times (lg-en / lg-es / lg-it): keep this language only
+        if blang != lang:
+            edits.append((start, end, ''))
+    # keep only the outermost edit when two overlap (the browser ends with the outer text too)
+    edits.sort(key=lambda e: (e[0], -e[1]))
+    kept, last_end = [], -1
+    for e in edits:
+        if e[0] >= last_end:
+            kept.append(e)
+            last_end = e[1]
+    for start, end, new in reversed(kept):
+        s = s[:start] + new + s[end:]
+    s = re.sub(r'<html lang="[a-z]+"', f'<html lang="{lang}"', s, count=1)
+    s = re.sub(r'(id="langCode"[^>]*>)[A-Z]{2}(<)', r'\g<1>' + lang.upper() + r'\2', s, count=1)
+    return s
+
+
+_SKIP_URL = ('#', '/', 'http:', 'https:', 'mailto:', 'tel:', 'data:', 'javascript:', '?', '{', '$')
+
+
+def _is_asset(u):
+    u = u.strip()
+    if not u or u.startswith(_SKIP_URL):
+        return False
+    path = re.split(r'[?#]', u, maxsplit=1)[0]
+    return not path.endswith('.html')
+
+
+def _abs(u):
+    return '/' + re.sub(r'^(\./)+', '', u.strip()) if _is_asset(u) else u
+
+
+def absolutize_assets(s):
+    """Pages in /es/ and /it/ load the same images, CSS and JS as the root pages."""
+    s = re.sub(r'(\s(?:src|href|poster|data-src)=")([^"]*)(")', lambda m: m.group(1) + _abs(m.group(2)) + m.group(3), s)
+    s = re.sub(r'(\ssrcset=")([^"]*)(")', lambda m: m.group(1) + ', '.join(
+        ' '.join([_abs(x.split()[0])] + x.split()[1:]) for x in m.group(2).split(',') if x.strip()) + m.group(3), s)
+    s = re.sub(r'''url\(\s*(['"]?)([^'")]+)\1\s*\)''', lambda m: 'url(' + m.group(1) + _abs(m.group(2)) + m.group(1) + ')', s)
+    s = re.sub(r'''(['"])((?:video|images)/)''', r'\1/\2', s)   # paths written inside inline scripts
+    return s
+
+
+def page_url(f, lang):
+    base = site_url() + ('' if lang == 'en' else '/' + lang) + '/'
+    return base + ('' if f == 'index.html' else f)
+
+
+def _text(fragment):
+    t = re.sub(r'<script\b.*?</script>|<style\b.*?</style>', ' ', fragment, flags=re.S)
+    t = html.unescape(re.sub(r'<[^>]+>', ' ', t))
+    return re.sub(r'\s+', ' ', t).strip()
+
+
+def _short(t, n=158):
+    if len(t) <= n:
+        return t
+    cut = t[:n].rsplit(' ', 1)[0].rstrip(',;:–- ')
+    return cut + '…'
+
+
+def _set_meta(s, attr, name, value):
+    v = html.escape(value, quote=True)
+    pat = re.compile(r'(<meta\s+' + attr + r'="' + re.escape(name) + r'"\s+content=")[^"]*(")')
+    if pat.search(s):
+        return pat.sub(lambda m: m.group(1) + v + m.group(2), s, count=1)
+    return s.replace('</title>', f'</title>\n  <meta {attr}="{name}" content="{v}">', 1)
+
+
+def hreflang_block(f):
+    rows = [f'  <link rel="alternate" hreflang="{l}" href="{page_url(f, l)}">' for l in L3]
+    rows.append(f'  <link rel="alternate" hreflang="x-default" href="{page_url(f, "en")}">')
+    return '\n'.join(rows) + '\n'
+
+
+def set_hreflang(s, f):
+    s = re.sub(r'[ \t]*<link rel="alternate" hreflang="[^"]*" href="[^"]*">\n', '', s)
+    m = re.search(r'[ \t]*<link rel="canonical"[^>]*>\n', s)
+    at = m.end() if m else s.index('</head>')
+    return s[:at] + hreflang_block(f) + s[at:]
+
+
+def localize_head(s, f, lang, dic=None):
+    dic = dic or {}
+    url = page_url(f, lang)
+    h1 = re.search(r'<h1\b[^>]*>(.*?)</h1>', s, flags=re.S)
+    if f == 'index.html':
+        title, desc = HOME_META[lang]
+    else:
+        name = _text(h1.group(1)) if h1 else ''
+        if f == 'about.html' and dic.get('nav_about'):
+            name = dic['nav_about']
+        title = (name + ' | Morocco Adventures Tour') if name else re.search(r'<title>(.*?)</title>', s, re.S).group(1)
+        desc = ''
+        tail = s[h1.end():] if h1 else s[s.find('<main'):]
+        for pm in re.finditer(r'<p\b[^>]*>(.*?)</p>', tail, flags=re.S):
+            t = _text(pm.group(1))
+            if len(t) >= 70:
+                desc = _short(t)
+                break
+        if not desc:
+            desc = HOME_META[lang][1]
+    s = re.sub(r'<title>.*?</title>', '<title>' + html.escape(title, quote=False) + '</title>', s, count=1, flags=re.S)
+    s = _set_meta(s, 'name', 'description', desc)
+    s = _set_meta(s, 'property', 'og:title', title)
+    s = _set_meta(s, 'property', 'og:description', desc)
+    s = _set_meta(s, 'property', 'og:url', url)
+    s = _set_meta(s, 'property', 'og:locale', OG_LOCALE[lang])
+    if 'name="twitter:title"' in s:
+        s = _set_meta(s, 'name', 'twitter:title', title)
+    if 'name="twitter:description"' in s:
+        s = _set_meta(s, 'name', 'twitter:description', desc)
+    s = re.sub(r'(<link rel="canonical" href=")[^"]*(")', lambda m: m.group(1) + url + m.group(2), s, count=1)
+    # site name / company schema stays on the English home page only
+    s = re.sub(r'[ \t]*<script type="application/ld\+json">\{"@context": "https://schema.org", "@type": "(?:WebSite|TravelAgency)".*?</script>\n', '', s)
+
+    def fix_ld(m):
+        try:
+            d = json.loads(m.group(1))
+        except Exception:
+            return m.group(0)
+        if isinstance(d, dict) and d.get('@type') in ('BlogPosting', 'Article', 'TouristTrip', 'Product'):
+            d['inLanguage'] = lang
+            if 'headline' in d:
+                d['headline'] = title.replace(' | Morocco Adventures Tour', '')
+            if 'description' in d:
+                d['description'] = desc
+            if 'url' in d:
+                d['url'] = url
+            return '<script type="application/ld+json">' + json.dumps(d, ensure_ascii=False) + '</script>'
+        return m.group(0)
+    s = re.sub(r'<script type="application/ld\+json">(.*?)</script>', fix_ld, s, flags=re.S)
+    return set_hreflang(s, f)
+
+
+def build_languages():
+    tr = load_translations()
+    pages = sorted(f for f in glob.glob('*.html') if f != '404.html' and not f.startswith('google'))
+    for f in pages:
+        src = read(f)
+        if 'property="og:locale"' not in src or set_hreflang(src, f) != src:
+            src = _set_meta(set_hreflang(src, f), 'property', 'og:locale', OG_LOCALE['en'])
+            write(f, src)
+        for lang in LANGS_EXTRA:
+            os.makedirs(lang, exist_ok=True)
+            out = translate_html(src, lang, tr.get(lang, {}))
+            out = absolutize_assets(out)
+            out = localize_head(out, f, lang, tr.get(lang, {}))
+            write(os.path.join(lang, f), out)
+    for lang in LANGS_EXTRA:   # a page removed in English is removed in the other languages too
+        for g in glob.glob(os.path.join(lang, '*.html')):
+            if os.path.basename(g) not in pages:
+                os.remove(g)
+                log.append('deleted ' + g)
 
 
 # ------------------------------------------------------------------ run
@@ -949,6 +1240,7 @@ def main():
     for f in sorted(glob.glob('*.html')) + ['script.js']:   # put the current site photos on every page
         if os.path.exists(f):
             write(f, read(f))
+    build_languages()
     build_sitemap()
     os.makedirs('build', exist_ok=True)
     with open(STATE_FILE, 'w', encoding='utf-8') as f:

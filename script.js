@@ -9496,7 +9496,6 @@ function setLanguage(lang) {
     if (on) document.getElementById('langFlag').innerHTML = b.querySelector('.flag').innerHTML;
   });
   document.getElementById('langCode').textContent = lang.toUpperCase();
-  try { localStorage.setItem('mat_lang', lang); } catch (e) {}
   const tbt = document.querySelector('.tb-tour b'), h1 = document.querySelector('.c-title');
   if (tbt && h1) tbt.textContent = [...h1.querySelectorAll('.c-line-in')].map(s => s.textContent.trim()).join(' ');
   try { document.dispatchEvent(new CustomEvent('langchange', { detail: lang })); } catch (e) {}
@@ -9510,11 +9509,21 @@ langBtn.addEventListener('click', e => {
   const open = langDD.classList.toggle('open');
   langBtn.setAttribute('aria-expanded', open);
 });
+// each language has its own pages (/, /es/, /it/): the menu opens the same page in the chosen language
+function langPageUrl(lang) {
+  const alt = document.querySelector('link[rel="alternate"][hreflang="' + lang + '"]');
+  if (!alt) return null;
+  try { const u = new URL(alt.href); return u.pathname + location.search + location.hash; } catch (e) { return null; }
+}
 document.querySelectorAll('.lang-menu button').forEach(btn =>
   btn.addEventListener('click', () => {
-    setLanguage(btn.dataset.lang);
+    const lang = btn.dataset.lang;
+    try { localStorage.setItem('mat_lang', lang); } catch (e) {}
     langDD.classList.remove('open');
     langBtn.setAttribute('aria-expanded', false);
+    const url = lang !== document.documentElement.lang && langPageUrl(lang);
+    if (url) { location.href = url; return; }
+    setLanguage(lang);
   }));
 document.addEventListener('click', e => {
   if (!langDD.contains(e.target)) langDD.classList.remove('open');
@@ -9523,9 +9532,13 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') langDD.classList.remove('open');
 });
 
-let savedLang = 'en';
-try { savedLang = localStorage.getItem('mat_lang') || 'en'; } catch (e) {}
-setLanguage(savedLang);
+// the page is already written in its language; a visitor who chose another language before goes to that version
+const pageLang = translations[document.documentElement.lang] ? document.documentElement.lang : 'en';
+let savedLang = null;
+try { savedLang = localStorage.getItem('mat_lang'); } catch (e) {}
+const savedUrl = savedLang && savedLang !== pageLang && translations[savedLang] ? langPageUrl(savedLang) : null;
+if (savedUrl) location.replace(savedUrl);
+setLanguage(pageLang);
 
 // ===== HEADER ON SCROLL =====
 const header = document.getElementById('header');
@@ -10082,7 +10095,7 @@ document.querySelectorAll('.flip').forEach(f => {
     const dl = tr('pl_days_lbl', 'days');
     box.innerHTML = list.map(t => `
       <a class="pl-card" href="${t[0]}">
-        <span class="pl-img"><img src="images/thumbs/${t[4]}" alt="" loading="lazy"></span>
+        <span class="pl-img"><img src="/images/thumbs/${t[4]}" alt="" loading="lazy"></span>
         <span class="pl-meta">${t[2] === 1 ? tr('pl_oneday', 'Day trip') : t[2] + ' ' + dl}</span>
         <span class="pl-name">${t[1]}</span>
         <span class="pl-see">${tr('pl_see', 'See this tour')} →</span>
@@ -10131,7 +10144,7 @@ document.querySelectorAll('.flip').forEach(f => {
     const c = MP_CITIES[k]; if (!c) return;
     sec.querySelectorAll('[data-city]').forEach(e => e.classList.toggle('on', e.dataset.city === k));
     card.classList.remove('swap'); void card.offsetWidth; card.classList.add('swap');
-    card.href = c.href; img.src = 'images/thumbs/' + c.img; city.textContent = c.n; cnt.textContent = c.c;
+    card.href = c.href; img.src = '/images/thumbs/' + c.img; city.textContent = c.n; cnt.textContent = c.c;
   }
   sec.querySelectorAll('.mp-pin').forEach(p => { p.addEventListener('mouseenter', () => pick(p.dataset.city)); p.addEventListener('focus', () => pick(p.dataset.city)); });
   sec.querySelectorAll('.mp-chip').forEach(b => b.addEventListener('click', () => pick(b.dataset.city)));
